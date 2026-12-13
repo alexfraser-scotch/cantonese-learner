@@ -703,6 +703,100 @@ function readReadingChapters() {
     }
     return inMemoryReadingChapters || [];
 }
+
+function writeReadingChapters(chapters) {
+    ensureDataFile();
+    inMemoryReadingChapters = chapters;
+    try {
+        fs.writeFileSync(READING_CHAPTERS_FILE, JSON.stringify(chapters, null, 2), 'utf-8');
+        return true;
+    } catch (e) {
+        console.error('Error writing reading_chapters file:', e);
+        return true;
+    }
+}
+
+function buildReadingCharLookup() {
+    const map = {};
+    const existing = readReadingChapters();
+    existing.forEach(ch => {
+        (ch.lines || []).forEach(line => {
+            (line.tokens || []).forEach(tok => {
+                if (tok && tok.char && !map[tok.char] && (tok.pinyin || tok.jyutping)) {
+                    map[tok.char] = { pinyin: tok.pinyin || '', jyutping: tok.jyutping || '' };
+                }
+            });
+        });
+    });
+    return map;
+}
+
+function tokenizeReadingText(rawText, clientLines = null) {
+    const lookup = buildReadingCharLookup();
+    const punctRegex = /^[，。！？：、「」『』《》…—～·\s\t,\.!?\:;()（）]$/;
+
+    if (Array.isArray(clientLines) && clientLines.length > 0) {
+        return clientLines
+            .map((line, idx) => {
+                const cleanText = String(line.text || '').trim().replace(/[<>]/g, '');
+                if (!cleanText) return null;
+                const tokens = Array.isArray(line.tokens) && line.tokens.length > 0
+                    ? line.tokens.map(t => {
+                        const c = String(t.char || '').replace(/[<>]/g, '');
+                        const fallback = lookup[c] || {};
+                        return {
+                            char: c,
+                            pinyin: String(t.pinyin || fallback.pinyin || (punctRegex.test(c) ? c : '')).replace(/[<>]/g, ''),
+                            jyutping: String(t.jyutping || fallback.jyutping || (punctRegex.test(c) ? c : '')).replace(/[<>]/g, '')
+                        };
+                    }).filter(t => t.char.length > 0)
+                    : Array.from(cleanText).map(c => {
+                        const hit = lookup[c] || {};
+                        const isPunct = punctRegex.test(c);
+                        return {
+                            char: c,
+                            pinyin: isPunct ? c : (hit.pinyin || ''),
+                            jyutping: isPunct ? c : (hit.jyutping || '')
+                        };
+                    });
+
+                return {
+                    index: idx,
+                    text: cleanText,
+                    pinyin: tokens.map(t => t.pinyin).filter(Boolean).join(' '),
+                    jyutping: tokens.map(t => t.jyutping).filter(Boolean).join(' '),
+                    tokens
+                };
+            })
+            .filter(Boolean)
+            .map((l, idx) => ({ ...l, index: idx }));
+    }
+
+    const rawLines = String(rawText || '')
+        .replace(/\r\n/g, '\n')
+        .split('\n')
+        .map(l => l.trim().replace(/[<>]/g, ''))
+        .filter(Boolean);
+
+    return rawLines.map((lineText, idx) => {
+        const tokens = Array.from(lineText).map(c => {
+            const hit = lookup[c] || {};
+            const isPunct = punctRegex.test(c);
+            return {
+                char: c,
+                pinyin: isPunct ? c : (hit.pinyin || ''),
+                jyutping: isPunct ? c : (hit.jyutping || '')
+            };
+        });
+        return {
+            index: idx,
+            text: lineText,
+            pinyin: tokens.map(t => t.pinyin).filter(Boolean).join(' '),
+            jyutping: tokens.map(t => t.jyutping).filter(Boolean).join(' '),
+            tokens
+        };
+    });
+}
 const COMMUNITY_SENTENCES_FILE = path.join(DATA_DIR, 'community_sentences.json');
 let inMemorySentencesStore = null;
 
@@ -785,10 +879,13 @@ process.on('unhandledRejection', (reason, promise) => {
 });
 
 const server = http.createServer((req, res) => {
-    // Enable CORS for cross-origin requests
+    // Enable CORS & Baseline Security Headers
     res.setHeader('Access-Control-Allow-Origin', '*');
     res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
     res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('X-Frame-Options', 'SAMEORIGIN');
+    res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
 
     if (req.method === 'OPTIONS') {
         res.writeHead(204);
@@ -1317,10 +1414,44 @@ const server = http.createServer((req, res) => {
 
 
     // ==========================================
+    // API ENDPOINT: LIKE READING CHAPTER (/api/reading/chapters/like)
+    // ==========================================
+    if (pathName === '/api/reading/chapters/like' && req.method === 'POST') {
+        res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, max-age=0');
+        let body = '';
+        req.on('data', chunk => { body += chunk.toString(); });
+        req.on('end', () => {
+            try {
+                const data = JSON.parse(body || '{}');
+                if (!data || !data.chapterId) {
+                    res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
+                    res.end(JSON.stringify({ success: false, error: 'chapterId is required' }));
+                    return;
+                }
+                const chapters = readReadingChapters();
+                const target = chapters.find(c => c.id === data.chapterId);
+                if (!target) {
+                    res.writeHead(404, { 'Content-Type': 'application/json; charset=utf-8' });
+                    res.end(JSON.stringify({ success: false, error: 'Chapter not found' }));
+                    return;
+                }
+                target.likes = (typeof target.likes === 'number' ? target.likes : 0) + 1;
+                writeReadingChapters(chapters);
+                res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+                res.end(JSON.stringify({ success: true, chapterId: target.id, likes: target.likes }));
+            } catch (err) {
+                res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
+                res.end(JSON.stringify({ success: false, error: 'Invalid JSON payload' }));
+            }
+        });
+        return;
+    }
+
+    // ==========================================
     // API ENDPOINT: READING CHAPTERS (/api/reading/chapters)
     // ==========================================
     if (pathName === '/api/reading/chapters' || pathName.startsWith('/api/reading/chapters/')) {
-        res.setHeader('Cache-Control', 'public, max-age=3600');
+        res.setHeader('Cache-Control', 'no-cache, must-revalidate, max-age=0');
         if (req.method === 'GET') {
             const chapters = readReadingChapters();
             const segments = pathName.split('/');
@@ -1339,6 +1470,69 @@ const server = http.createServer((req, res) => {
 
             res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
             res.end(JSON.stringify(chapters));
+            return;
+        }
+
+        if (req.method === 'POST' && pathName === '/api/reading/chapters') {
+            let body = '';
+            req.on('data', chunk => { body += chunk.toString(); });
+            req.on('end', () => {
+                try {
+                    const data = JSON.parse(body || '{}');
+                    const title = String(data.title || '').trim().replace(/[<>]/g, '');
+                    const rawContent = String(data.content || data.fullText || '').trim().replace(/[<>]/g, '');
+
+                    if (!title || title.length > 80) {
+                        res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
+                        res.end(JSON.stringify({ success: false, error: 'Chapter title is required (1-80 characters).' }));
+                        return;
+                    }
+
+                    if ((!rawContent || rawContent.length < 4 || rawContent.length > 3000) && (!Array.isArray(data.lines) || data.lines.length === 0)) {
+                        res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
+                        res.end(JSON.stringify({ success: false, error: 'Chapter content must be between 4 and 3000 characters.' }));
+                        return;
+                    }
+
+                    const lines = tokenizeReadingText(rawContent, data.lines);
+                    if (lines.length === 0) {
+                        res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
+                        res.end(JSON.stringify({ success: false, error: 'Chapter content must contain at least one valid sentence.' }));
+                        return;
+                    }
+
+                    const chapters = readReadingChapters();
+                    const parsedNum = parseInt(data.chapterNumber, 10);
+                    const maxNum = chapters.reduce((acc, c) => Math.max(acc, Number(c.chapterNumber) || 0), 0);
+                    const chapterNumber = (!isNaN(parsedNum) && parsedNum > 0 && parsedNum <= 999) ? parsedNum : (maxNum + 1);
+
+                    const cleanAuthor = String(data.author || 'Community Contributor').trim().substring(0, 50).replace(/[<>]/g, '');
+                    const cleanCategory = String(data.category || '小學一年級 (Grade 1)').trim().substring(0, 60).replace(/[<>]/g, '');
+
+                    const newChapter = {
+                        id: `ch-community-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+                        chapterNumber,
+                        title,
+                        author: cleanAuthor || 'Community Contributor',
+                        category: cleanCategory,
+                        isCommunity: true,
+                        likes: 1,
+                        createdAt: new Date().toISOString(),
+                        fullText: lines.map(l => l.text).join('\n'),
+                        lines
+                    };
+
+                    chapters.push(newChapter);
+                    chapters.sort((a, b) => (Number(a.chapterNumber) || 999) - (Number(b.chapterNumber) || 999));
+                    writeReadingChapters(chapters);
+
+                    res.writeHead(201, { 'Content-Type': 'application/json; charset=utf-8' });
+                    res.end(JSON.stringify({ success: true, chapter: newChapter, chapters }));
+                } catch (err) {
+                    res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
+                    res.end(JSON.stringify({ success: false, error: 'Malformed JSON payload' }));
+                }
+            });
             return;
         }
 
@@ -1770,6 +1964,8 @@ module.exports = {
     readCommunitySentences,
     writeCommunitySentences,
     READING_CHAPTERS_FILE,
-    readReadingChapters
+    readReadingChapters,
+    writeReadingChapters,
+    tokenizeReadingText
 };
 

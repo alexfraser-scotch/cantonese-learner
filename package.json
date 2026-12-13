@@ -1,10 +1,11 @@
 {
   "name": "cantonese-learner",
-  "version": "1.12.0",
+  "version": "1.13.0",
   "description": "Cantonese Vocabulary Learner SPA with Web Speech API audio and 3D flashcards",
   "main": "server.js",
   "scripts": {
     "start": "node server.js",
+    "lint": "node scripts/lint.js",
     "test": "node --test test/*.test.js"
   },
   "homepage": "https://cantonese.swiftflowdigital.com",

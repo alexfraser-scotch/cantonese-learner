@@ -226,4 +226,43 @@ body {
     transform: translateX(4px);
 }
 
+/* Native Modal <dialog> Best Practices */
+dialog.app-native-dialog {
+    padding: 0;
+    border: none;
+    background: transparent;
+    color: inherit;
+    max-width: min(92vw, 42rem);
+    width: 100%;
+    max-height: 90vh;
+    margin: auto;
+    overflow: visible;
+}
+
+dialog.app-native-dialog[open] {
+    display: flex;
+    flex-direction: column;
+}
+
+dialog:modal {
+    overscroll-behavior: contain;
+}
+
+dialog::backdrop {
+    background-color: rgba(2, 6, 23, 0.78);
+    backdrop-filter: blur(6px);
+    overflow: hidden;
+    overscroll-behavior: contain;
+}
+
+.reading-form-input:user-invalid {
+    border-color: rgba(244, 63, 94, 0.75);
+    box-shadow: 0 0 0 2px rgba(244, 63, 94, 0.2);
+}
+
+.reading-form-input:focus-visible {
+    outline: 2px solid #38bdf8;
+    outline-offset: 2px;
+}
+
 

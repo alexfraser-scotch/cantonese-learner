@@ -1532,6 +1532,147 @@ test('Dual-Language Cantonese and Mandarin TTS Proxy Verification', async (t) =>
     });
 });
 
+test('Community Reading Chapter Publishing, Auto-Tokenization & Upvoting API', async (t) => {
+    const http = require('http');
+    const fs = require('fs');
+    const path = require('path');
+    const { readReadingChapters, writeReadingChapters, READING_CHAPTERS_FILE } = require('../server');
+    const port = (server.address() && server.address().port) || 8080;
+
+    const originalSnapshot = JSON.parse(fs.readFileSync(READING_CHAPTERS_FILE, 'utf-8'));
+
+    try {
+        // 1. Validation: reject empty title with 400
+        await new Promise((resolve, reject) => {
+            const req = http.request(`http://127.0.0.1:${port}/api/reading/chapters`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' }
+            }, (res) => {
+                assert.strictEqual(res.statusCode, 400, 'Empty title must return 400');
+                resolve();
+            });
+            req.on('error', reject);
+            req.write(JSON.stringify({ title: '', content: '爸爸笑，媽媽笑。' }));
+            req.end();
+        });
+
+        // 2. Validation: reject short content (< 4 chars) with 400
+        await new Promise((resolve, reject) => {
+            const req = http.request(`http://127.0.0.1:${port}/api/reading/chapters`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' }
+            }, (res) => {
+                assert.strictEqual(res.statusCode, 400, 'Short content must return 400');
+                resolve();
+            });
+            req.on('error', reject);
+            req.write(JSON.stringify({ title: '測試', content: '好' }));
+            req.end();
+        });
+
+        // 3. Create valid community chapter (e.g., missing Chapter 7)
+        let createdChapter = null;
+        await new Promise((resolve, reject) => {
+            const req = http.request(`http://127.0.0.1:${port}/api/reading/chapters`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' }
+            }, (res) => {
+                assert.strictEqual(res.statusCode, 201, 'Valid community chapter should return 201 Created');
+                let body = '';
+                res.on('data', chunk => { body += chunk; });
+                res.on('end', () => {
+                    const data = JSON.parse(body);
+                    assert.strictEqual(data.success, true);
+                    assert.ok(data.chapter && data.chapter.id.startsWith('ch-community-'));
+                    assert.strictEqual(data.chapter.chapterNumber, 7);
+                    assert.strictEqual(data.chapter.isCommunity, true);
+                    assert.strictEqual(data.chapter.lines.length, 2);
+                    assert.ok(data.chapter.lines[0].tokens.some(tok => tok.char === '爸' && tok.pinyin === 'bà'), 'Auto-tokenizer should inherit Pinyin for known characters');
+                    createdChapter = data.chapter;
+                    resolve();
+                });
+            });
+            req.on('error', reject);
+            req.write(JSON.stringify({
+                title: '小星星',
+                chapterNumber: 7,
+                author: 'Test Teacher',
+                category: '詩歌童謠 (Poetry & Rhymes)',
+                content: '爸爸笑，媽媽笑，\n小貓也開心。'
+            }));
+            req.end();
+        });
+
+        // 4. Upvote community chapter via POST /api/reading/chapters/like
+        await new Promise((resolve, reject) => {
+            const req = http.request(`http://127.0.0.1:${port}/api/reading/chapters/like`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' }
+            }, (res) => {
+                assert.strictEqual(res.statusCode, 200);
+                let body = '';
+                res.on('data', chunk => { body += chunk; });
+                res.on('end', () => {
+                    const data = JSON.parse(body);
+                    assert.strictEqual(data.success, true);
+                    assert.strictEqual(data.chapterId, createdChapter.id);
+                    assert.strictEqual(data.likes, 2, 'Likes should increment from 1 to 2');
+                    resolve();
+                });
+            });
+            req.on('error', reject);
+            req.write(JSON.stringify({ chapterId: createdChapter.id }));
+            req.end();
+        });
+
+        // 5. Upvoting non-existent chapter returns 404
+        await new Promise((resolve, reject) => {
+            const req = http.request(`http://127.0.0.1:${port}/api/reading/chapters/like`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' }
+            }, (res) => {
+                assert.strictEqual(res.statusCode, 404);
+                resolve();
+            });
+            req.on('error', reject);
+            req.write(JSON.stringify({ chapterId: 'ch-does-not-exist' }));
+            req.end();
+        });
+    } finally {
+        // Restore clean baseline reading chapters
+        writeReadingChapters(originalSnapshot);
+        assert.strictEqual(readReadingChapters().length, originalSnapshot.length);
+    }
+});
+
+test('HTTP Security Headers and OpenSSF/OpenAI Governance Readiness Verification', async (t) => {
+    const http = require('http');
+    const fs = require('fs');
+    const path = require('path');
+    const port = (server.address() && server.address().port) || 8080;
+
+    // 1. Verify baseline HTTP security headers on /api/health
+    await new Promise((resolve, reject) => {
+        http.get(`http://127.0.0.1:${port}/api/health`, (res) => {
+            assert.strictEqual(res.statusCode, 200);
+            assert.strictEqual(res.headers['x-content-type-options'], 'nosniff');
+            assert.strictEqual(res.headers['x-frame-options'], 'SAMEORIGIN');
+            assert.strictEqual(res.headers['referrer-policy'], 'strict-origin-when-cross-origin');
+            resolve();
+        }).on('error', reject);
+    });
+
+    // 2. Verify CODEOWNERS, dependabot.yml, lint script, and least-privilege CI workflow
+    const rootDir = path.join(__dirname, '..');
+    assert.ok(fs.existsSync(path.join(rootDir, '.github', 'CODEOWNERS')), '.github/CODEOWNERS must exist');
+    assert.ok(fs.existsSync(path.join(rootDir, '.github', 'dependabot.yml')), '.github/dependabot.yml must exist');
+    assert.ok(fs.existsSync(path.join(rootDir, 'scripts', 'lint.js')), 'scripts/lint.js must exist');
+
+    const ciYaml = fs.readFileSync(path.join(rootDir, '.github', 'workflows', 'ci.yml'), 'utf-8');
+    assert.ok(ciYaml.includes('permissions:') && ciYaml.includes('contents: read'), 'CI workflow must enforce least-privilege read permissions');
+    assert.ok(ciYaml.includes('npm run lint'), 'CI workflow must execute npm run lint');
+});
+
 test('Teardown test runner server handle', (t) => {
     if (server && typeof server.close === 'function') {
         server.close();

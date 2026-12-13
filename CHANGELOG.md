@@ -7,6 +7,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [v1.13.0] - 2026-12-13 - Community Reading Contributions, Chapter Upvoting, Study Deck Export & OpenSSF/CI Hardening
+
+### 🌟 Added
+- **📖 Community Reading Chapter Publishing (`POST /api/reading/chapters`):**
+  - Public learners and teachers can now contribute new reading chapters (such as missing Chapter 7, Cantonese colloquial stories, poems, or idiom tales) via a native accessible `<dialog>` modal (`#modal-add-reading-chapter`) with light-dismiss (`closedby="any"` + progressive pointer fallback) and semantic form validation.
+  - Automatic character-by-character Pinyin and Cantonese Jyutping tokenization using both client dictionary enrichment and server-side lookup fallback.
+- **❤️ Reading Chapter Upvoting (`POST /api/reading/chapters/like`):**
+  - Learners can upvote favorite chapters with live persisted counters and community badges (`✨ 社區投稿`).
+- **⚡ 1-Click Reading-to-Deck Vocabulary Export:**
+  - Added "匯出詞庫學習 (Export to Study Deck)" button on every reading chapter to automatically extract unique characters, Jyutping, Pinyin notes, and sentence examples into a dedicated flashcard/SRS/dictation study profile.
+- **🛡️ OpenAI / OpenSSF Open-Source Maintainer Governance & Security Hardening:**
+  - Added `.github/CODEOWNERS` and `.github/dependabot.yml` for automated code review routing and weekly GitHub Actions / npm security updates.
+  - Hardened `.github/workflows/ci.yml` with explicit least-privilege `permissions: contents: read` and automated static syntax + JSON integrity linting (`npm run lint` via `scripts/lint.js`).
+  - Added baseline HTTP security headers (`X-Content-Type-Options: nosniff`, `X-Frame-Options: SAMEORIGIN`, `Referrer-Policy: strict-origin-when-cross-origin`) to `server.js` and updated `SECURITY.md`.
+- **🧪 Expanded Automated Verification:**
+  - Added unit tests for reading chapter submission validation, auto-tokenization, upvoting, HTTP security headers, and OpenSSF governance/CI checks (33/33 tests passing).
+
+### 🐛 Fixed
+- Fixed punctuation token regex escaping (`\s\t`) in `UIManager.renderReadingChapterText()` so whitespace is cleanly isolated from character ruby annotations.
+
+---
+
 ## [v1.12.0] - 2026-11-15 - Grade 1 Chinese Reading Chapters, Dual-Language (Cantonese & Mandarin) Audio & Ruby Pinyin Annotation
 
 ### 🌟 Added

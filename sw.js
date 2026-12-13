@@ -2,7 +2,7 @@
 // 粵語通 CANTONESE LEARNER - SERVICE WORKER (PWA)
 // ==========================================
 
-const CACHE_NAME = 'cantonese-learner-v1.12.0';
+const CACHE_NAME = 'cantonese-learner-v1.13.0';
 
 const PRECACHE_ASSETS = [
     '/',

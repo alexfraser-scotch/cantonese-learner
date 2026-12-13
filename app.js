@@ -5238,6 +5238,95 @@ static async getCommunitySentences(wordId = null, word = null) {
         const all = await this.getReadingChapters();
         return all.find(c => c.id === id) || all[0] || null;
     }
+
+    static async addReadingChapter(payload) {
+        let savedChapter = null;
+        let updatedChapters = null;
+
+        try {
+            const res = await fetch('/api/reading/chapters', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(payload)
+            });
+            const json = await res.json();
+            if (!res.ok) {
+                throw new Error(json.error || 'Failed to publish reading chapter.');
+            }
+            if (json && json.chapter) {
+                savedChapter = json.chapter;
+                updatedChapters = Array.isArray(json.chapters) ? json.chapters : null;
+            }
+        } catch (e) {
+            if (e.message && e.message.includes('Chapter')) {
+                throw e;
+            }
+            console.warn('API unavailable for reading chapter publish, saving locally:', e);
+        }
+
+        if (!savedChapter) {
+            const existing = await this.getReadingChapters();
+            const parsedNum = parseInt(payload.chapterNumber, 10);
+            const maxNum = existing.reduce((acc, c) => Math.max(acc, Number(c.chapterNumber) || 0), 0);
+            savedChapter = {
+                id: 'ch-local-' + Date.now(),
+                chapterNumber: (!isNaN(parsedNum) && parsedNum > 0) ? parsedNum : (maxNum + 1),
+                title: payload.title,
+                author: payload.author || 'Community Contributor',
+                category: payload.category || '小學一年級 (Grade 1)',
+                isCommunity: true,
+                likes: 1,
+                createdAt: new Date().toISOString(),
+                fullText: payload.content,
+                lines: payload.lines || []
+            };
+            updatedChapters = [...existing, savedChapter].sort((a, b) => (Number(a.chapterNumber) || 999) - (Number(b.chapterNumber) || 999));
+        }
+
+        if (typeof localStorage !== 'undefined' && Array.isArray(updatedChapters)) {
+            try {
+                localStorage.setItem('cantonese_reading_chapters_v1', JSON.stringify(updatedChapters));
+            } catch (e) {}
+        }
+
+        return { chapter: savedChapter, chapters: updatedChapters };
+    }
+
+    static async likeReadingChapter(chapterId) {
+        let likes = null;
+        try {
+            const res = await fetch('/api/reading/chapters/like', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ chapterId })
+            });
+            if (res.ok) {
+                const json = await res.json();
+                if (json && typeof json.likes === 'number') {
+                    likes = json.likes;
+                }
+            }
+        } catch (e) {
+            console.warn('Failed to sync chapter like to API:', e);
+        }
+
+        if (typeof localStorage !== 'undefined') {
+            try {
+                const raw = localStorage.getItem('cantonese_reading_chapters_v1');
+                if (raw) {
+                    const list = JSON.parse(raw);
+                    const target = list.find(c => c.id === chapterId);
+                    if (target) {
+                        target.likes = likes !== null ? likes : ((target.likes || 0) + 1);
+                        likes = target.likes;
+                        localStorage.setItem('cantonese_reading_chapters_v1', JSON.stringify(list));
+                    }
+                }
+            } catch (e) {}
+        }
+
+        return likes;
+    }
 }
 
 // ==========================================
@@ -6015,6 +6104,7 @@ class UIManager {
         if (this.navReadingBtn) {
             this.navReadingBtn.addEventListener('click', () => this.switchView('reading'));
         }
+        this.initReadingDialogHandlers();
         if (this.navNewProfileBtn) {
             this.navNewProfileBtn.addEventListener('click', () => this.openCreateProfileModal());
         }
@@ -11490,7 +11580,8 @@ class UIManager {
             btn.className = isActive
                 ? 'px-3 py-1.5 rounded-xl border text-xs font-bold whitespace-nowrap transition-all flex items-center gap-1.5 bg-sky-500/20 text-sky-300 border-sky-500/40 shadow-sm shrink-0'
                 : 'px-3 py-1.5 rounded-xl border text-xs font-semibold whitespace-nowrap transition-all flex items-center gap-1.5 bg-slate-900/80 hover:bg-slate-800 text-slate-400 border-slate-800 hover:text-slate-200 shrink-0';
-            btn.innerHTML = `<span class="text-[10px] font-mono opacity-70">第${ch.chapterNumber}課</span> <span>${ch.title}</span>`;
+            const communityMark = ch.isCommunity ? '<span class="text-amber-300 text-[10px]" title="Community Contributed">✨</span>' : '';
+            btn.innerHTML = `<span class="text-[10px] font-mono opacity-70">第${ch.chapterNumber}課</span> <span>${ch.title}</span>${communityMark}`;
             btn.onclick = () => this.switchReadingChapter(ch.id);
             pillsContainer.appendChild(btn);
 
@@ -11576,11 +11667,20 @@ class UIManager {
         const numTag = document.getElementById('reading-chapter-num-tag');
         if (numTag) numTag.textContent = `第 ${chapter.chapterNumber} 課`;
 
+        const catTag = document.getElementById('reading-chapter-category-tag');
+        if (catTag) catTag.textContent = chapter.category || '小學一年級 (Grade 1)';
+
         const titleEl = document.getElementById('reading-chapter-title');
         if (titleEl) titleEl.textContent = chapter.title;
 
         const authorEl = document.getElementById('reading-chapter-author');
-        if (authorEl) authorEl.textContent = `作者：${chapter.author || '佚名'}`;
+        if (authorEl) {
+            const communityTag = chapter.isCommunity ? ' • ✨ 社區投稿' : '';
+            authorEl.textContent = `作者：${chapter.author || '佚名'}${communityTag}`;
+        }
+
+        const likesEl = document.getElementById('reading-chapter-likes-count');
+        if (likesEl) likesEl.textContent = String(typeof chapter.likes === 'number' ? chapter.likes : 0);
 
         const badgeEl = document.getElementById('reading-chapter-badge');
         if (badgeEl) {
@@ -11593,7 +11693,7 @@ class UIManager {
         linesContainer.innerHTML = '';
 
         const mode = this.readingState.annotationMode || 'pinyin';
-        const punctRegex = /^[，。！？：、「」『』《》…—～·s	]$/;
+        const punctRegex = /^[，。！？：、「」『』《》…—～·\s\t,\.!?\:;()（）]$/;
 
         (chapter.lines || []).forEach((line, lineIdx) => {
             const row = document.createElement('div');
@@ -11761,6 +11861,298 @@ class UIManager {
         const statusEl = document.getElementById('reading-status-audio-lang');
         if (statusEl) {
             statusEl.textContent = text || '粵語 / 普通話雙音頻';
+        }
+    }
+
+    initReadingDialogHandlers() {
+        const dialog = document.getElementById('modal-add-reading-chapter');
+        const btnOpen = document.getElementById('btn-open-add-reading');
+        const btnClose = document.getElementById('btn-close-add-reading');
+        const btnCancel = document.getElementById('btn-cancel-add-reading');
+        const form = document.getElementById('form-add-reading-chapter');
+
+        if (btnOpen) {
+            btnOpen.addEventListener('click', () => this.openAddReadingChapterModal());
+        }
+        if (btnClose && dialog) {
+            btnClose.addEventListener('click', () => dialog.close());
+        }
+        if (btnCancel && dialog) {
+            btnCancel.addEventListener('click', () => dialog.close());
+        }
+        if (form) {
+            form.addEventListener('submit', (e) => this.handleSubmitReadingChapter(e));
+            ['reading-input-title', 'reading-input-content', 'reading-input-number'].forEach(id => {
+                const el = document.getElementById(id);
+                if (el) {
+                    el.addEventListener('input', () => {
+                        el.setAttribute('aria-invalid', 'false');
+                        const errBox = document.getElementById('reading-form-error');
+                        if (errBox) errBox.classList.add('hidden');
+                    });
+                }
+            });
+        }
+
+        // Progressive fallback for browsers without native <dialog closedby="any"> support
+        if (dialog && typeof HTMLDialogElement !== 'undefined' && !('closedBy' in HTMLDialogElement.prototype)) {
+            const isOutside = (e) => {
+                const r = dialog.getBoundingClientRect();
+                return e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom;
+            };
+            let pressedOutside = false;
+            dialog.addEventListener('pointerdown', (e) => { pressedOutside = isOutside(e); });
+            dialog.addEventListener('pointerup', (e) => {
+                if (pressedOutside && isOutside(e)) dialog.close();
+            });
+        }
+
+        if (dialog) {
+            dialog.addEventListener('close', () => {
+                dialog.returnValue = '';
+            });
+        }
+    }
+
+    openAddReadingChapterModal() {
+        const dialog = document.getElementById('modal-add-reading-chapter');
+        if (!dialog) return;
+
+        const form = document.getElementById('form-add-reading-chapter');
+        if (form) form.reset();
+
+        const errBox = document.getElementById('reading-form-error');
+        if (errBox) {
+            errBox.textContent = '';
+            errBox.classList.add('hidden');
+        }
+
+        const authorInput = document.getElementById('reading-input-author');
+        if (authorInput && AuthManager.currentUser) {
+            authorInput.value = AuthManager.currentUser.displayName || (AuthManager.currentUser.email ? AuthManager.currentUser.email.split('@')[0] : '');
+        }
+
+        // Suggest Chapter 7 if missing, otherwise leave blank for auto-numbering
+        const numInput = document.getElementById('reading-input-number');
+        const chapters = this.readingState.chapters || [];
+        if (numInput && !chapters.some(c => Number(c.chapterNumber) === 7)) {
+            numInput.placeholder = '例如：7（第7課尚待補全）';
+        }
+
+        if (typeof dialog.showModal === 'function') {
+            dialog.showModal();
+        } else {
+            dialog.setAttribute('open', '');
+        }
+    }
+
+    tokenizeReadingPassage(rawContent) {
+        const charMap = {};
+        const seedChapters = [
+            ...(typeof DEFAULT_READING_CHAPTERS !== 'undefined' ? DEFAULT_READING_CHAPTERS : []),
+            ...(this.readingState.chapters || [])
+        ];
+        seedChapters.forEach(ch => {
+            (ch.lines || []).forEach(line => {
+                (line.tokens || []).forEach(t => {
+                    if (t && t.char && !charMap[t.char] && (t.pinyin || t.jyutping)) {
+                        charMap[t.char] = { pinyin: t.pinyin || '', jyutping: t.jyutping || '' };
+                    }
+                });
+            });
+        });
+
+        const punctRegex = /^[，。！？：、「」『』《》…—～·\s\t,\.!?\:;()（）]$/;
+        const rawLines = String(rawContent || '')
+            .replace(/\r\n/g, '\n')
+            .split('\n')
+            .map(l => l.trim())
+            .filter(Boolean);
+
+        return rawLines.map((lineText, idx) => {
+            const tokens = Array.from(lineText).map(char => {
+                const isPunct = punctRegex.test(char);
+                if (isPunct) {
+                    return { char, pinyin: char, jyutping: char };
+                }
+                const hit = charMap[char] || {};
+                const dictJyutping = (typeof CantoneseDictionary !== 'undefined' && CantoneseDictionary.CHAR_JYUTPING && CantoneseDictionary.CHAR_JYUTPING[char])
+                    ? CantoneseDictionary.CHAR_JYUTPING[char]
+                    : '';
+                return {
+                    char,
+                    pinyin: hit.pinyin || '',
+                    jyutping: hit.jyutping || dictJyutping || ''
+                };
+            });
+
+            return {
+                index: idx,
+                text: lineText,
+                pinyin: tokens.map(t => t.pinyin).filter(Boolean).join(' '),
+                jyutping: tokens.map(t => t.jyutping).filter(Boolean).join(' '),
+                tokens
+            };
+        });
+    }
+
+    async handleSubmitReadingChapter(e) {
+        e.preventDefault();
+        const dialog = document.getElementById('modal-add-reading-chapter');
+        const errBox = document.getElementById('reading-form-error');
+        const submitBtn = document.getElementById('btn-submit-add-reading');
+        const titleInput = document.getElementById('reading-input-title');
+        const numInput = document.getElementById('reading-input-number');
+        const authorInput = document.getElementById('reading-input-author');
+        const categoryInput = document.getElementById('reading-input-category');
+        const contentInput = document.getElementById('reading-input-content');
+
+        const title = (titleInput ? titleInput.value : '').trim();
+        const numRaw = (numInput ? numInput.value : '').trim();
+        const author = (authorInput ? authorInput.value : '').trim() || 'Community Contributor';
+        const category = (categoryInput ? categoryInput.value : '') || '小學一年級 (Grade 1)';
+        const content = (contentInput ? contentInput.value : '').trim();
+
+        const showError = (msg, targetEl) => {
+            if (errBox) {
+                errBox.textContent = msg;
+                errBox.classList.remove('hidden');
+            }
+            if (targetEl) {
+                targetEl.setAttribute('aria-invalid', 'true');
+                targetEl.focus();
+            }
+        };
+
+        if (!title || title.length > 80) {
+            showError('請輸入課文標題（1–80 字元）。', titleInput);
+            return;
+        }
+        if (numRaw && (!/^\d{1,3}$/.test(numRaw) || parseInt(numRaw, 10) <= 0)) {
+            showError('課次必須為 1–999 的正整數，或留空自動編號。', numInput);
+            return;
+        }
+        if (!content || content.length < 4 || content.length > 3000) {
+            showError('請輸入至少 4 個字的課文內容（最多 3000 字）。', contentInput);
+            return;
+        }
+
+        const lines = this.tokenizeReadingPassage(content);
+        if (lines.length === 0) {
+            showError('課文內容至少需包含一行有效文字。', contentInput);
+            return;
+        }
+
+        if (submitBtn) {
+            submitBtn.disabled = true;
+            submitBtn.textContent = '發布中 Publishing...';
+        }
+
+        try {
+            const result = await StorageManager.addReadingChapter({
+                title,
+                chapterNumber: numRaw ? parseInt(numRaw, 10) : undefined,
+                author,
+                category,
+                content,
+                lines
+            });
+
+            if (Array.isArray(result.chapters) && result.chapters.length > 0) {
+                this.readingState.chapters = result.chapters;
+            } else if (result.chapter) {
+                this.readingState.chapters.push(result.chapter);
+                this.readingState.chapters.sort((a, b) => (Number(a.chapterNumber) || 999) - (Number(b.chapterNumber) || 999));
+            }
+
+            if (result.chapter && result.chapter.id) {
+                this.readingState.activeChapterId = result.chapter.id;
+            }
+
+            if (dialog && typeof dialog.close === 'function') {
+                dialog.close('submitted');
+            }
+            this.renderReadingChapterPills();
+            this.renderReadingChapterText();
+            this.showToast(`📖 已成功發布社區課文〈${title}〉！`, 'success');
+        } catch (err) {
+            showError(err.message || '發布失敗，請稍後再試。', titleInput);
+        } finally {
+            if (submitBtn) {
+                submitBtn.disabled = false;
+                submitBtn.textContent = '發布課文 Publish Chapter';
+            }
+        }
+    }
+
+    async likeActiveReadingChapter() {
+        const chapters = this.readingState.chapters || [];
+        const chapter = chapters.find(c => c.id === this.readingState.activeChapterId);
+        if (!chapter) return;
+
+        const updatedLikes = await StorageManager.likeReadingChapter(chapter.id);
+        chapter.likes = typeof updatedLikes === 'number' ? updatedLikes : ((chapter.likes || 0) + 1);
+
+        const likesEl = document.getElementById('reading-chapter-likes-count');
+        if (likesEl) likesEl.textContent = String(chapter.likes);
+        this.showToast(`❤️ 已為〈${chapter.title}〉點讚！`, 'success');
+    }
+
+    async exportReadingChapterToDeck() {
+        const chapters = this.readingState.chapters || [];
+        const chapter = chapters.find(c => c.id === this.readingState.activeChapterId);
+        if (!chapter || !Array.isArray(chapter.lines) || chapter.lines.length === 0) return;
+
+        const punctRegex = /^[，。！？：、「」『』《》…—～·\s\t,\.!?\:;()（）]$/;
+        const seenChars = new Set();
+        const items = [];
+
+        chapter.lines.forEach((line) => {
+            (line.tokens || []).forEach((tok) => {
+                const ch = tok.char;
+                if (!ch || punctRegex.test(ch) || seenChars.has(ch)) return;
+                seenChars.add(ch);
+
+                const dictEntry = (typeof CantoneseDictionary !== 'undefined' && CantoneseDictionary.DB && CantoneseDictionary.DB[ch])
+                    ? CantoneseDictionary.DB[ch]
+                    : null;
+                const charJyutping = tok.jyutping
+                    || (dictEntry && dictEntry.jyutping)
+                    || (typeof CantoneseDictionary !== 'undefined' && CantoneseDictionary.CHAR_JYUTPING && CantoneseDictionary.CHAR_JYUTPING[ch])
+                    || '';
+                const pinyinNote = tok.pinyin ? `Pinyin: ${tok.pinyin}` : 'Grade 1 Reading Vocabulary';
+
+                items.push({
+                    id: `rw-${Date.now()}-${items.length}`,
+                    word: ch,
+                    jyutping: charJyutping || 'jyut6',
+                    meaning_zh: (dictEntry && dictEntry.meaning_zh) || `${ch}（第${chapter.chapterNumber}課生字）`,
+                    meaning: (dictEntry && dictEntry.meaning) ? `${dictEntry.meaning} (${pinyinNote})` : pinyinNote,
+                    example: line.text,
+                    example_meaning: `From 第${chapter.chapterNumber}課〈${chapter.title}〉`,
+                    mastered: false,
+                    favorite: false
+                });
+            });
+        });
+
+        if (items.length === 0) {
+            this.showToast('此課文沒有可匯出的中文字詞。', 'warning');
+            return;
+        }
+
+        const deckItems = items.slice(0, 30);
+        try {
+            const newDeck = await StorageManager.createProfile(
+                `📖 [第${chapter.chapterNumber}課] ${chapter.title}`,
+                'Reading',
+                `Extracted ${deckItems.length} characters from Grade 1 reading chapter〈${chapter.title}〉by ${chapter.author || 'Community'}.`,
+                deckItems
+            );
+            this.showToast(`⚡ 已將 ${deckItems.length} 個生字匯出為專屬詞庫！`, 'success');
+            this.switchView('profile-detail', { profileId: newDeck.id });
+        } catch (err) {
+            this.showToast('匯出詞庫失敗：' + err.message, 'error');
         }
     }
 

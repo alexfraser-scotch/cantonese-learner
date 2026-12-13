@@ -1,0 +1,8 @@
+# Default code owners for Cantonese Learner (粵語通)
+# Pull requests touching these paths automatically request review from core maintainers.
+
+* @alexfraser-scotch
+/.github/ @alexfraser-scotch
+/server.js @alexfraser-scotch
+/data/ @alexfraser-scotch
+/test/ @alexfraser-scotch

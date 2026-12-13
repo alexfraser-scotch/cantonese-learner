@@ -1296,15 +1296,19 @@
                     </span>
                 </div>
 
-                <!-- Chapter Selector Navigation -->
-                <div class="flex items-center gap-2">
-                    <button onclick="window.UIManager.navigateReadingChapter(-1)" id="btn-reading-prev-chapter" class="px-3 py-1.5 bg-slate-900 hover:bg-slate-800 text-slate-300 rounded-xl border border-slate-800 text-xs font-semibold transition-all flex items-center gap-1">
+                <!-- Chapter Selector Navigation & Community Contribute -->
+                <div class="flex items-center gap-2 flex-wrap">
+                    <button type="button" id="btn-open-add-reading" class="px-3.5 py-1.5 bg-gradient-to-r from-amber-500/20 to-rose-500/20 hover:from-amber-500/30 hover:to-rose-500/30 text-amber-200 border border-amber-500/30 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 shadow-sm">
+                        <span>➕</span>
+                        <span>投稿新課文 Contribute</span>
+                    </button>
+                    <button type="button" onclick="window.UIManager.navigateReadingChapter(-1)" id="btn-reading-prev-chapter" class="px-3 py-1.5 bg-slate-900 hover:bg-slate-800 text-slate-300 rounded-xl border border-slate-800 text-xs font-semibold transition-all flex items-center gap-1">
                         ← 上一課
                     </button>
                     <span id="reading-chapter-badge" class="px-3 py-1.5 bg-sky-500/10 text-sky-300 border border-sky-500/20 rounded-xl text-xs font-bold font-mono">
                         第 1 / 12 課
                     </span>
-                    <button onclick="window.UIManager.navigateReadingChapter(1)" id="btn-reading-next-chapter" class="px-3 py-1.5 bg-slate-900 hover:bg-slate-800 text-slate-300 rounded-xl border border-slate-800 text-xs font-semibold transition-all flex items-center gap-1">
+                    <button type="button" onclick="window.UIManager.navigateReadingChapter(1)" id="btn-reading-next-chapter" class="px-3 py-1.5 bg-slate-900 hover:bg-slate-800 text-slate-300 rounded-xl border border-slate-800 text-xs font-semibold transition-all flex items-center gap-1">
                         下一課 →
                     </button>
                 </div>
@@ -1368,11 +1372,11 @@
             <!-- Reading Text Main Container -->
             <div id="reading-text-card" class="glass-card rounded-3xl border border-slate-800 p-6 sm:p-10 shadow-2xl relative overflow-hidden space-y-6">
                 <!-- Chapter Header -->
-                <div class="border-b border-slate-800/80 pb-5 text-center space-y-2">
+                <div class="border-b border-slate-800/80 pb-5 text-center space-y-2.5">
                     <div class="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-sky-500/10 border border-sky-500/20 text-sky-400 text-xs font-semibold">
                         <span id="reading-chapter-num-tag">第 1 課</span>
                         <span>•</span>
-                        <span>小學一年級 (Grade 1)</span>
+                        <span id="reading-chapter-category-tag">小學一年級 (Grade 1)</span>
                     </div>
                     <h2 id="reading-chapter-title" class="text-3xl sm:text-4xl font-extrabold text-slate-100 font-cantonese tracking-wider">
                         我要上學了
@@ -1380,6 +1384,17 @@
                     <p id="reading-chapter-author" class="text-xs sm:text-sm text-slate-400 font-medium">
                         作者：羅小羽
                     </p>
+                    <div class="flex items-center justify-center gap-2.5 pt-1 flex-wrap">
+                        <button type="button" id="btn-reading-like-chapter" onclick="window.UIManager.likeActiveReadingChapter()" class="px-3 py-1.5 bg-rose-500/10 hover:bg-rose-500/20 text-rose-300 border border-rose-500/30 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5">
+                            <span>❤️</span>
+                            <span>讚好 Like</span>
+                            <span id="reading-chapter-likes-count" class="px-1.5 py-0.5 rounded-md bg-rose-500/20 font-mono text-[11px]">0</span>
+                        </button>
+                        <button type="button" id="btn-reading-export-deck" onclick="window.UIManager.exportReadingChapterToDeck()" class="px-3 py-1.5 bg-indigo-500/15 hover:bg-indigo-500/25 text-indigo-300 border border-indigo-500/30 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5">
+                            <span>⚡</span>
+                            <span>匯出詞庫學習 (Export to Study Deck)</span>
+                        </button>
+                    </div>
                 </div>
 
                 <!-- Reading Lines Stream -->
@@ -1396,6 +1411,83 @@
                 </div>
             </div>
         </section>
+
+        <!-- Native Accessible Modal Dialog: Contribute Community Reading Chapter -->
+        <dialog id="modal-add-reading-chapter" class="app-native-dialog" closedby="any" aria-labelledby="add-reading-title">
+            <div class="glass-modal w-full flex flex-col rounded-3xl border border-slate-700/80 shadow-2xl overflow-hidden max-h-[88vh]">
+                <div class="px-6 py-4 border-b border-slate-800 flex items-center justify-between bg-slate-900/95 shrink-0">
+                    <div>
+                        <h1 id="add-reading-title" class="text-lg font-bold text-slate-100 flex items-center gap-2">
+                            <span>📖</span> 投稿社區課文 (Contribute Reading Chapter)
+                        </h1>
+                        <p class="text-xs text-slate-400 mt-0.5">新增缺失章節（例如第7課）、兒歌或地道粵語短文，系統會自動標註拼音與粵拼。</p>
+                    </div>
+                    <button type="button" id="btn-close-add-reading" class="w-9 h-9 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white flex items-center justify-center transition-colors" aria-label="Close dialog">
+                        ✕
+                    </button>
+                </div>
+
+                <form id="form-add-reading-chapter" method="POST" action="/api/reading/chapters" class="p-6 space-y-4 overflow-y-auto" novalidate>
+                    <div id="reading-form-error" role="alert" aria-live="polite" class="hidden p-3 rounded-xl bg-rose-500/15 border border-rose-500/40 text-rose-200 text-xs font-medium"></div>
+
+                    <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                        <div class="sm:col-span-2 space-y-1.5">
+                            <label for="reading-input-title" class="block text-xs font-semibold text-slate-300">
+                                課文標題 Chapter Title <span aria-hidden="true" class="text-rose-400">*</span>
+                            </label>
+                            <input type="text" id="reading-input-title" name="title" required minlength="1" maxlength="80" autofocus enterkeyhint="next" aria-describedby="reading-title-hint" placeholder="例如：小星星 / 飲早茶" class="reading-form-input w-full px-3.5 py-2.5 bg-slate-950/80 border border-slate-700 rounded-xl text-base text-slate-100 placeholder-slate-500">
+                            <p id="reading-title-hint" class="text-[11px] text-slate-400">1–80 個字元。</p>
+                        </div>
+
+                        <div class="space-y-1.5">
+                            <label for="reading-input-number" class="block text-xs font-semibold text-slate-300">
+                                課次 Chapter #
+                            </label>
+                            <input type="text" id="reading-input-number" name="chapterNumber" inputmode="numeric" pattern="[0-9]{1,3}" enterkeyhint="next" aria-describedby="reading-num-hint" placeholder="例如：7" class="reading-form-input w-full px-3.5 py-2.5 bg-slate-950/80 border border-slate-700 rounded-xl text-base text-slate-100 placeholder-slate-500 font-mono">
+                            <p id="reading-num-hint" class="text-[11px] text-slate-400">留空則自動接續編號。</p>
+                        </div>
+                    </div>
+
+                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                        <div class="space-y-1.5">
+                            <label for="reading-input-author" class="block text-xs font-semibold text-slate-300">
+                                作者 / 投稿者 Author
+                            </label>
+                            <input type="text" id="reading-input-author" name="author" maxlength="50" autocomplete="name" enterkeyhint="next" placeholder="例如：陳老師 / 佚名" class="reading-form-input w-full px-3.5 py-2.5 bg-slate-950/80 border border-slate-700 rounded-xl text-base text-slate-100 placeholder-slate-500">
+                        </div>
+
+                        <div class="space-y-1.5">
+                            <label for="reading-input-category" class="block text-xs font-semibold text-slate-300">
+                                分類 Category
+                            </label>
+                            <select id="reading-input-category" name="category" class="reading-form-input w-full px-3.5 py-2.5 bg-slate-950/80 border border-slate-700 rounded-xl text-base text-slate-100">
+                                <option value="小學一年級 (Grade 1)">小學一年級 (Grade 1)</option>
+                                <option value="粵語生活短文 (Colloquial Cantonese)">粵語生活短文 (Colloquial Cantonese)</option>
+                                <option value="詩歌童謠 (Poetry &amp; Rhymes)">詩歌童謠 (Poetry &amp; Rhymes)</option>
+                                <option value="成語故事 (Idiom Stories)">成語故事 (Idiom Stories)</option>
+                            </select>
+                        </div>
+                    </div>
+
+                    <div class="space-y-1.5">
+                        <label for="reading-input-content" class="block text-xs font-semibold text-slate-300">
+                            課文內容 Passage Content <span aria-hidden="true" class="text-rose-400">*</span>
+                        </label>
+                        <textarea id="reading-input-content" name="content" rows="6" required minlength="4" maxlength="3000" aria-describedby="reading-content-hint" placeholder="每行輸入一句課文，例如：&#10;一閃一閃亮晶晶，&#10;滿天都是小星星。" class="reading-form-input w-full px-3.5 py-2.5 bg-slate-950/80 border border-slate-700 rounded-xl text-base text-slate-100 placeholder-slate-500 leading-relaxed resize-y"></textarea>
+                        <p id="reading-content-hint" class="text-[11px] text-slate-400">請輸入繁體中文，每一換行會成為獨立可點讀的句子（4–3000 字元）。</p>
+                    </div>
+
+                    <div class="flex items-center justify-end gap-3 pt-2 border-t border-slate-800">
+                        <button type="button" id="btn-cancel-add-reading" class="px-4 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 font-semibold text-xs transition-all">
+                            取消 Cancel
+                        </button>
+                        <button type="submit" id="btn-submit-add-reading" class="px-5 py-2.5 rounded-xl bg-gradient-to-r from-sky-500 to-indigo-600 hover:from-sky-400 hover:to-indigo-500 text-white font-bold text-xs shadow-lg shadow-sky-500/20 transition-all">
+                            發布課文 Publish Chapter
+                        </button>
+                    </div>
+                </form>
+            </div>
+        </dialog>
 
     </main>
 
